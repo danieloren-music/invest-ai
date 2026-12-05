@@ -25,8 +25,7 @@ const config: Config = {
         }
       },
       colors: {
-        ink: "#172033",
-        rose: "#E11D48"
+        ink: "#172033"
       }
     }
   },
