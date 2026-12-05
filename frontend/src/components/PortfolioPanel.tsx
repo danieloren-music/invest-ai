@@ -27,7 +27,7 @@ export default function PortfolioPanel({ holdings, selected, onSelect, onSave, o
         quantity: Number(form.get("quantity")),
         cost_basis: Number(form.get("cost_basis")),
         notes: String(form.get("notes") ?? "")
-      }, editing && editing !== false ? editing.ticker : undefined);
+      }, editing ? editing.ticker : undefined);
       setEditing(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save position.");
@@ -81,7 +81,7 @@ export default function PortfolioPanel({ holdings, selected, onSelect, onSave, o
             <div className="mb-5 flex items-center justify-between"><div><h3 className="text-lg font-semibold text-ink">{editing ? "Edit position" : "Add position"}</h3><p className="mt-1 text-xs text-slate-500">Share quantity can be fractional.</p></div><button type="button" className="text-xl text-slate-400" onClick={() => setEditing(false)}>×</button></div>
             <label className="form-label">Ticker<input className="form-input uppercase" name="ticker" required maxLength={12} defaultValue={editing ? editing.ticker : ""} readOnly={Boolean(editing)} placeholder="e.g. NVDA" /></label>
             <div className="mt-4 grid grid-cols-2 gap-3"><label className="form-label">Shares<input className="form-input" name="quantity" type="number" step="any" min="0.000001" required defaultValue={editing ? editing.quantity : ""} /></label><label className="form-label">Avg. buy price<input className="form-input" name="cost_basis" type="number" step="any" min="0.000001" required defaultValue={editing ? editing.cost_basis : ""} /></label></div>
-            <label className="form-label mt-4">Notes <span className="font-normal text-slate-400">(optional)</span><input className="form-input" name="notes" maxLength={500} defaultValue={editing && editing !== false ? editing.notes ?? "" : ""} placeholder="Investment thesis or reminder" /></label>
+            <label className="form-label mt-4">Notes <span className="font-normal text-slate-400">(optional)</span><input className="form-input" name="notes" maxLength={500} defaultValue={editing ? editing.notes ?? "" : ""} placeholder="Investment thesis or reminder" /></label>
             {error && <p className="mt-3 text-sm text-rose-600">{error}</p>}
             <div className="mt-6 flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setEditing(false)}>Cancel</button><button className="button-primary" disabled={saving}>{saving ? "Saving..." : "Save position"}</button></div>
           </form>
