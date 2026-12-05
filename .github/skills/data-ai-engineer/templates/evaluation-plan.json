@@ -1,0 +1,30 @@
+{
+  "name": "evaluation-plan",
+  "version": 1,
+  "purpose": "Replace example values with an approved, representative evaluation set.",
+  "dataset": {
+    "source": "describe approved data source",
+    "sensitivity_reviewed": false,
+    "representative_cases": 0
+  },
+  "metrics": [
+    {
+      "name": "task_quality",
+      "method": "human rubric or validated task-specific scorer",
+      "threshold": null
+    },
+    {
+      "name": "groundedness",
+      "method": "verify claims against retrieved evidence",
+      "threshold": null
+    },
+    {
+      "name": "unsafe_output_rate",
+      "method": "review policy-defined safety cases",
+      "threshold": null
+    }
+  ],
+  "slices": ["normal", "ambiguous", "no-answer", "adversarial-input"],
+  "release_gate": "Define thresholds and human review before production use.",
+  "limitations": ["Evaluation results do not guarantee future model behavior."]
+}

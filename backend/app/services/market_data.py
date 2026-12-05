@@ -1,0 +1,205 @@
+import logging
+import math
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+import yfinance as yf
+
+from app.models import Candle, Quote
+
+logger = logging.getLogger(__name__)
+_cache: dict[str, tuple[float, Any]] = {}
+_cache_lock = threading.Lock()
+_DEMO = {
+    "NVDA": ("NVIDIA Corporation", 138.85, 137.72),
+    "NBIS": ("Nebius Group N.V.", 39.64, 38.91),
+    "SOUN": ("SoundHound AI, Inc.", 12.18, 12.04),
+    "RR": ("Richtech Robotics Inc.", 2.64, 2.60),
+    "MSFT": ("Microsoft Corporation", 430.53, 428.76),
+    "^GSPC": ("S&P 500", 6040.0, 6012.0),
+    "^IXIC": ("NASDAQ Composite", 19630.0, 19540.0),
+    "SOXX": ("iShares Semiconductor ETF", 215.0, 212.0),
+}
+
+
+def _cached(key: str, ttl: int, fetch: Any) -> Any:
+    now = time.monotonic()
+    with _cache_lock:
+        cached = _cache.get(key)
+        if cached and now - cached[0] < ttl:
+            return cached[1]
+    value = fetch()
+    with _cache_lock:
+        _cache[key] = (now, value)
+    return value
+
+
+def _clean(value: Any) -> float | None:
+    try:
+        result = float(value)
+        return result if math.isfinite(result) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def quote(ticker: str) -> Quote:
+    symbol = ticker.upper()
+
+    def fetch() -> Quote:
+        try:
+            info = yf.Ticker(symbol).fast_info
+            price = _clean(info.get("last_price"))
+            previous = _clean(info.get("previous_close"))
+            if price and previous:
+                details = yf.Ticker(symbol).info
+                earnings = details.get("earningsTimestamp")
+                return Quote(
+                    ticker=symbol,
+                    company_name=details.get("longName") or details.get("shortName") or symbol,
+                    price=price,
+                    previous_close=previous,
+                    daily_change_pct=(price / previous - 1) * 100,
+                    market_cap=_clean(details.get("marketCap")),
+                    pe_ratio=_clean(details.get("trailingPE")),
+                    earnings_date=(
+                        datetime.fromtimestamp(earnings, timezone.utc).date().isoformat()
+                        if earnings
+                        else None
+                    ),
+                    analyst_target=_clean(details.get("targetMeanPrice")),
+                    currency=str(details.get("currency") or "USD"),
+                    updated_at=datetime.now(timezone.utc),
+                )
+        except Exception:
+            logger.warning("Yahoo Finance quote failed for %s; using local fallback", symbol, exc_info=True)
+        name, price, previous = _DEMO.get(symbol, (symbol, 100.0, 99.0))
+        return Quote(
+            ticker=symbol,
+            company_name=name,
+            is_demo=True,
+            price=price,
+            previous_close=previous,
+            daily_change_pct=(price / previous - 1) * 100,
+            updated_at=datetime.now(timezone.utc),
+        )
+
+    return _cached(f"quote:{symbol}", 45, fetch)
+
+
+def _indicator(values: list[float], period: int) -> float | None:
+    return sum(values[-period:]) / period if len(values) >= period else None
+
+
+def _rsi(values: list[float], period: int = 14) -> float | None:
+    if len(values) <= period:
+        return None
+    changes = [values[i] - values[i - 1] for i in range(1, len(values))]
+    gains = [max(change, 0) for change in changes[-period:]]
+    losses = [abs(min(change, 0)) for change in changes[-period:]]
+    average_loss = sum(losses) / period
+    average_gain = sum(gains) / period
+    if average_loss == 0 and average_gain == 0:
+        return 50.0
+    if average_loss == 0:
+        return 100.0
+    relative_strength = average_gain / average_loss
+    return 100 - 100 / (1 + relative_strength)
+
+
+_PERIODS = {
+    "1D": ("1d", "5m"),
+    "5D": ("5d", "15m"),
+    "1M": ("1mo", "1d"),
+    "6M": ("6mo", "1d"),
+    "1Y": ("1y", "1d"),
+}
+
+
+def history(ticker: str, timeframe: str = "1M") -> list[Candle]:
+    symbol = ticker.upper()
+    selected = timeframe.upper()
+    if selected not in _PERIODS:
+        raise ValueError(f"Unsupported timeframe: {timeframe}")
+    period, interval = _PERIODS[selected]
+
+    def fetch() -> list[Candle]:
+        frame = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=True)
+        if frame.empty:
+            return _demo_history(symbol, selected)
+        closes = [float(value) for value in frame["Close"].tolist()]
+        result: list[Candle] = []
+        for index, (stamp, row) in enumerate(frame.iterrows()):
+            close_window = closes[: index + 1]
+            utc_stamp = stamp.to_pydatetime()
+            utc_stamp = (
+                utc_stamp.astimezone(timezone.utc)
+                if utc_stamp.tzinfo
+                else utc_stamp.replace(tzinfo=timezone.utc)
+            )
+            result.append(
+                Candle(
+                    time=int(utc_stamp.timestamp()),
+                    open=float(row["Open"]),
+                    high=float(row["High"]),
+                    low=float(row["Low"]),
+                    close=float(row["Close"]),
+                    volume=float(row.get("Volume", 0) or 0),
+                    sma20=_indicator(close_window, 20),
+                    sma50=_indicator(close_window, 50),
+                    rsi14=_rsi(close_window),
+                )
+            )
+        return result
+
+    try:
+        return _cached(f"history:{symbol}:{selected}", 600, fetch)
+    except Exception:
+        logger.warning("Yahoo Finance history failed for %s", symbol, exc_info=True)
+        return _demo_history(symbol, selected)
+
+
+def _demo_history(ticker: str, timeframe: str) -> list[Candle]:
+    _, price, _ = _DEMO.get(ticker, (ticker, 100.0, 99.0))
+    count = {"1D": 78, "5D": 120, "1M": 30, "6M": 130, "1Y": 252}[timeframe]
+    step = {"1D": 300, "5D": 900}.get(timeframe, 86400)
+    now = int(time.time())
+    return [
+        Candle(
+            time=now - (count - index) * step,
+            is_demo=True,
+            open=price * (0.96 + index / count * 0.035),
+            high=price * (0.97 + index / count * 0.035),
+            low=price * (0.95 + index / count * 0.035),
+            close=price * (0.96 + index / count * 0.035),
+            volume=1_000_000 + (index % 9) * 85_000,
+            sma20=price * 0.975,
+            sma50=price * 0.96,
+            rsi14=52 + (index % 8),
+        )
+        for index in range(count)
+    ]
+
+
+def technicals(ticker: str) -> dict[str, float | None]:
+    candles = history(ticker, "6M")
+    closes = [candle.close for candle in candles]
+    volumes = [candle.volume for candle in candles]
+    current = closes[-1] if closes else quote(ticker).price
+    previous = closes[-2] if len(closes) > 1 else current
+    average_volume = _indicator(volumes, 20)
+    return {
+        "daily_return": (current / previous - 1) * 100 if previous else 0,
+        "sma20": _indicator(closes, 20),
+        "sma50": _indicator(closes, 50),
+        "rsi14": _rsi(closes),
+        "volume_ratio": (
+            volumes[-1] / average_volume if average_volume and volumes else None
+        ),
+        "volatility": (
+            (max(closes[-20:]) - min(closes[-20:])) / current * 100
+            if len(closes) >= 20 and current
+            else None
+        ),
+    }
