@@ -52,14 +52,15 @@ Open `http://localhost:3000`. To change the backend URL, edit `NEXT_PUBLIC_API_U
 
 ## Vercel deployment status
 
-The frontend can be deployed as a Next.js project with `frontend/` as the Vercel root directory, but this repository is **not ready for an end-to-end Vercel deployment**:
+For Hebrew, right-to-left setup instructions covering Supabase SQL, Gemini, Vercel, backend environment variables, and current deployment blockers, see [VERCEL-SETUP-HE.md](./VERCEL-SETUP-HE.md).
 
-- The FastAPI middleware deliberately accepts loopback clients only. It will reject requests from Vercel or a public API host.
-- The backend has no user authentication. CORS is not authentication; do not remove the loopback guard or expose this API publicly as-is.
-- The default JSON store uses local disk, which is not durable across serverless instances or deployments.
-- APScheduler is a long-running process and is not started reliably by a Vercel serverless deployment.
+The root [`vercel.json`](./vercel.json) configures Vercel Services: `frontend/` serves the Next.js app, `backend/` serves FastAPI, `/api/*` and `/health` are routed to FastAPI on the shared origin. Connect the repository with its **root directory set to the repository root**, not `frontend/`.
 
-Before deploying the full application, choose a protected backend host or migrate the API to authenticated serverless endpoints, add durable storage (for example, configured Supabase), and replace APScheduler with a supported scheduled trigger. The frontend's `NEXT_PUBLIC_API_URL` must then be the HTTPS URL of that protected API. Never put Supabase service-role, Gemini, or VAPID private keys in `NEXT_PUBLIC_*` variables. The current `.env.local.example` is for local development only.
+The deployment still requires deliberate security configuration. This personal app has no application-level login. Enable Vercel **Deployment Protection** for every environment/domain that can reach the project before setting `VERCEL_DEPLOYMENT_PROTECTED=true`; otherwise the backend returns `503`. Do not expose the API without an access-control layer. Set `FRONTEND_ORIGIN` to the exact allowed origin(s), comma-separated when required, and configure Supabase for durable storage. The JSON file store is not persistent across serverless instances.
+
+Vercel production/preview invocations skip APScheduler; persistent non-Vercel hosts still start it. The on-demand `POST /api/scan/run` runs inside a function, and `GET /api/cron/scan` requires `Authorization: Bearer <CRON_SECRET>`. Vercel Cron is configured once daily in `vercel.json` for plan compatibility; increase the schedule frequency only if the Vercel plan supports it. The Python function is limited to 300 seconds; market/RSS/Gemini calls use bounded timeouts and the serverless scan analyzes at most five pending news articles per invocation. Large portfolios can still take longer than the function limit, so use a persistent worker for frequent, complete scans.
+
+For Vercel co-hosting, leave `NEXT_PUBLIC_API_URL` unset so the browser uses the same-origin `/api` rewrites. Set it to the external API's HTTPS origin only when using a separately hosted backend; allow the exact Vercel frontend origin in that backend's CORS and `FRONTEND_ORIGIN` configuration. Never put Supabase service-role, Gemini, `CRON_SECRET`, or VAPID private keys in `NEXT_PUBLIC_*` variables.
 
 ### Verify the running app
 
@@ -78,7 +79,7 @@ The dashboard refreshes market and alert state every 30 seconds while visible. U
 
 - **Gemini:** set `GEMINI_API_KEY` in `backend/.env`; `GEMINI_MODEL` defaults to `gemini-2.0-flash`. Without a key, analysis uses transparent deterministic heuristics.
 - **Supabase:** apply `backend/supabase/schema.sql`, then set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_USER_ID` in `backend/.env`. Use a service-role key only in the backend environment; never put it in the frontend. The service key bypasses RLS, so the configured owner UUID is applied to every query and write.
-- **Scheduled scans:** APScheduler scans shortly after startup and then every `SCAN_INTERVAL_MINUTES` (minimum five minutes). The dashboard's **Sync now** button starts one immediately.
+- **Scheduled scans:** APScheduler scans shortly after startup and then every `SCAN_INTERVAL_MINUTES` (minimum five minutes) on a persistent host. Vercel production/preview does not start APScheduler; it uses the protected `/api/cron/scan` HTTP trigger configured in `vercel.json`. The dashboard's **Sync now** button starts a scan immediately.
 - **Alerts:** buy/sell signals, high-impact portfolio news, unusual volume, RSI extremes and near-term earnings create deduplicated alerts. Tune thresholds, mute tickers/rules, and snooze or mark alerts in Alert Center.
 - **Browser notifications:** without VAPID keys, foreground browser notifications and in-app alerts work while the dashboard is open. For background push, generate a VAPID pair (for example `npx web-push generate-vapid-keys`), set `PUSH_VAPID_PUBLIC_KEY` and `PUSH_VAPID_PRIVATE_KEY` in `backend/.env`, restart the backend, open the dashboard on `localhost`, and choose **Alerts → Settings → Enable push**. The private key stays in the backend.
 - **Push test:** with the dashboard subscription active, run this from `backend/` to generate and deliver a test alert:

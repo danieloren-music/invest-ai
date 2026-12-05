@@ -17,6 +17,7 @@ RSS_FEEDS = {
     "TechCrunch": "https://techcrunch.com/feed/",
     "Yahoo Finance": "https://finance.yahoo.com/news/rssindex",
 }
+YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
 ALLOWED_FEED_HOSTS = {urlparse(url).hostname for url in RSS_FEEDS.values()}
 
 
@@ -83,15 +84,23 @@ def scan_news(tickers: list[str]) -> list[dict[str, Any]]:
             logger.warning("News feed %s failed; continuing scan", source, exc_info=True)
     for ticker in tickers:
         try:
-            import yfinance as yf
-
-            for item in yf.Ticker(ticker).news[:8]:
-                content = item.get("content", item)
+            response = httpx.get(
+                YAHOO_SEARCH_URL,
+                params={"q": ticker, "newsCount": 8},
+                headers={"User-Agent": "PortfolioPulseAI/1.0"},
+                timeout=8,
+                follow_redirects=False,
+            )
+            response.raise_for_status()
+            if urlparse(str(response.url)).hostname != "query1.finance.yahoo.com":
+                logger.warning("Yahoo Finance news returned an unapproved host.")
+                continue
+            for content in response.json().get("news", [])[:8]:
                 title = str(content.get("title", "")).strip()
                 link = str(content.get("link", "")).strip()
                 if not title or not link or not _safe_article_url(link):
                     continue
-                raw_date = content.get("pubDate")
+                raw_date = content.get("providerPublishTime")
                 try:
                     published_at = (
                         datetime.fromtimestamp(int(raw_date), timezone.utc)
@@ -110,7 +119,7 @@ def scan_news(tickers: list[str]) -> list[dict[str, Any]]:
                         "id": _article_id(link, title),
                         "title": title,
                         "url": link,
-                        "source": "Yahoo Finance",
+                        "source": str(content.get("publisher") or "Yahoo Finance"),
                         "published_at": published_at.isoformat(),
                         "summary": str(content.get("summary", ""))[:1000],
                         "ticker_hint": ticker,
@@ -140,12 +149,15 @@ def scan_news(tickers: list[str]) -> list[dict[str, Any]]:
     return saved
 
 
-def analyze_stored_news(tickers: list[str]) -> list[dict[str, Any]]:
+def analyze_stored_news(
+    tickers: list[str],
+    limit: int = 80,
+) -> list[dict[str, Any]]:
     from app.services.ai_analyzer import analyze_news
 
     articles = store.read("news_articles")
     analyzed = []
-    for article in sorted(articles, key=lambda row: row.get("published_at", ""), reverse=True)[:80]:
+    for article in sorted(articles, key=lambda row: row.get("published_at", ""), reverse=True)[:limit]:
         if article.get("causal_thesis") != "Awaiting analysis.":
             continue
         try:

@@ -15,15 +15,17 @@ import type {
 } from "@/lib/types";
 
 const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
-const API_URL = (configuredApiUrl ||
+const API_URL = (
+  configuredApiUrl ||
   (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8000" : "")
 ).replace(/\/+$/, "");
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  if (!API_URL) {
-    throw new Error("Set NEXT_PUBLIC_API_URL to the HTTPS URL of the protected API.");
-  }
-  if (process.env.NODE_ENV === "production" && !API_URL.startsWith("https://")) {
+  if (
+    API_URL &&
+    process.env.NODE_ENV === "production" &&
+    !API_URL.startsWith("https://")
+  ) {
     throw new Error("NEXT_PUBLIC_API_URL must use HTTPS in production.");
   }
   const response = await fetch(`${API_URL}${path}`, {

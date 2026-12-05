@@ -1,5 +1,6 @@
 import logging
 import ipaddress
+import hmac
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -43,15 +44,17 @@ async def lifespan(_: FastAPI):
     if not store.read("portfolio_holdings"):
         for holding in SEEDS:
             store.upsert("portfolio_holdings", holding)
-    start_scheduler()
+    if not get_settings().is_vercel_serverless:
+        start_scheduler()
     yield
-    stop_scheduler()
+    if not get_settings().is_vercel_serverless:
+        stop_scheduler()
 
 
 app = FastAPI(title="Portfolio Pulse AI", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[get_settings().frontend_origin],
+    allow_origins=get_settings().frontend_origins,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -60,17 +63,25 @@ app.add_middleware(
 
 @app.middleware("http")
 async def local_only_access(request: Request, call_next):
-    client_host = request.client.host if request.client else ""
-    try:
-        remote = ipaddress.ip_address(client_host)
-        if isinstance(remote, ipaddress.IPv6Address) and remote.ipv4_mapped:
-            remote = remote.ipv4_mapped
-    except ValueError:
-        return JSONResponse(status_code=403, content={"detail": "Local access only."})
-    if not remote.is_loopback:
-        return JSONResponse(status_code=403, content={"detail": "Local access only."})
+    settings = get_settings()
+    if settings.is_vercel_serverless:
+        if not settings.vercel_deployment_protected:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Enable Vercel Deployment Protection before exposing this API."},
+            )
+    else:
+        client_host = request.client.host if request.client else ""
+        try:
+            remote = ipaddress.ip_address(client_host)
+            if isinstance(remote, ipaddress.IPv6Address) and remote.ipv4_mapped:
+                remote = remote.ipv4_mapped
+        except ValueError:
+            return JSONResponse(status_code=403, content={"detail": "Local access only."})
+        if not remote.is_loopback:
+            return JSONResponse(status_code=403, content={"detail": "Local access only."})
     origin = request.headers.get("origin")
-    if origin and origin != get_settings().frontend_origin:
+    if origin and origin.rstrip("/") not in settings.frontend_origins:
         return JSONResponse(status_code=403, content={"detail": "Origin is not allowed."})
     return await call_next(request)
 
@@ -216,6 +227,29 @@ def scan_now() -> dict:
         raise HTTPException(
             status_code=502,
             detail="Scan failed. Check backend logs for details.",
+        ) from exc
+
+
+@app.get("/api/cron/scan", include_in_schema=False)
+def scheduled_scan(request: Request) -> dict:
+    secret = get_settings().cron_secret
+    if not secret:
+        raise HTTPException(
+            status_code=503,
+            detail="Scheduled scans are not configured.",
+        )
+    if not hmac.compare_digest(
+        request.headers.get("authorization", ""),
+        f"Bearer {secret}",
+    ):
+        raise HTTPException(status_code=401, detail="Invalid cron authorization.")
+    try:
+        return run_scan()
+    except Exception as exc:
+        logger.exception("Scheduled intelligence scan failed")
+        raise HTTPException(
+            status_code=502,
+            detail="Scheduled scan failed. Check backend logs for details.",
         ) from exc
 
 

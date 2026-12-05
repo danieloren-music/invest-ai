@@ -72,8 +72,15 @@ def _client() -> Any:
     if not settings.gemini_api_key:
         return None
     from google import genai
+    from google.genai import types
 
-    return genai.Client(api_key=settings.gemini_api_key)
+    return genai.Client(
+        api_key=settings.gemini_api_key,
+        http_options=types.HttpOptions(
+            timeout=12_000,
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
 
 
 def _relevant_tickers(text: str, tickers: list[str]) -> list[str]:

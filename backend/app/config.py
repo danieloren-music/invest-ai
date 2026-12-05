@@ -1,5 +1,5 @@
 from functools import lru_cache
-import ipaddress
+import os
 from pathlib import Path
 
 from pydantic import model_validator
@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     frontend_origin: str = "http://localhost:3000"
+    vercel_deployment_protected: bool = False
+    cron_secret: str = ""
     data_file: Path = Path("./data/portfolio-pulse.json")
     scan_interval_minutes: int = 5
     gemini_api_key: str = ""
@@ -32,8 +34,25 @@ class Settings(BaseSettings):
     def supabase_enabled(self) -> bool:
         return bool(self.supabase_url and self.supabase_service_role_key)
 
+    @property
+    def frontend_origins(self) -> list[str]:
+        return [
+            origin.strip().rstrip("/")
+            for origin in self.frontend_origin.split(",")
+            if origin.strip()
+        ]
+
+    @property
+    def is_vercel_serverless(self) -> bool:
+        return (
+            os.getenv("VERCEL") == "1"
+            and os.getenv("VERCEL_ENV") in {"production", "preview"}
+        )
+
     @model_validator(mode="after")
     def validate_integrations(self) -> "Settings":
+        if self.cron_secret and len(self.cron_secret) < 16:
+            raise ValueError("CRON_SECRET must be at least 16 characters when configured.")
         if bool(self.supabase_url) != bool(self.supabase_service_role_key):
             raise ValueError(
                 "Set both SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, or leave both empty."

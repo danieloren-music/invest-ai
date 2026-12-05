@@ -243,8 +243,9 @@ def run_scan() -> dict:
     watchlist = store.read("watchlist")
     tracked = list(dict.fromkeys([row["ticker"] for row in holdings + watchlist]))
     monitored = list(dict.fromkeys(tracked + BENCHMARKS))
-    new_articles = scan_news(monitored)
-    analyzed_articles = analyze_stored_news(monitored)
+    new_articles = scan_news(tracked)
+    analysis_limit = 5 if get_settings().is_vercel_serverless else 80
+    analyzed_articles = analyze_stored_news(monitored, limit=analysis_limit)
     settings = alert_settings()
     all_news = store.read("news_articles")
     alerts_created = _record_news_alerts(analyzed_articles, monitored, settings)

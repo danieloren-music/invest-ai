@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main
 import app.scheduler as scheduler
+from app.config import Settings
 from app.db import store
 from app.models import AlertSettings, Candle, HoldingInput, Quote
 
@@ -23,6 +24,43 @@ def test_health_allows_local_frontend_origin():
     client = TestClient(main.app, client=("127.0.0.1", 1234))
     response = client.get("/health", headers={"Origin": "http://localhost:3000"})
     assert response.status_code == 200
+
+
+def test_vercel_requires_deployment_protection_and_skips_scheduler(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    settings = Settings(vercel_deployment_protected=False)
+    scheduler_calls = []
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    monkeypatch.setattr(store, "read", lambda table: [{"ticker": "TEST"}])
+    monkeypatch.setattr(main, "start_scheduler", lambda: scheduler_calls.append("start"))
+    monkeypatch.setattr(main, "stop_scheduler", lambda: scheduler_calls.append("stop"))
+
+    with TestClient(main.app, client=("127.0.0.1", 1234)) as client:
+        response = client.get("/health")
+
+    assert response.status_code == 503
+    assert scheduler_calls == []
+
+
+def test_cron_scan_requires_configured_bearer_secret(monkeypatch):
+    settings = Settings(cron_secret="")
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    client = TestClient(main.app, client=("127.0.0.1", 1234))
+    assert client.get("/api/cron/scan").status_code == 503
+
+    settings = Settings(cron_secret="unit-test-cron-secret")
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    monkeypatch.setattr(main, "run_scan", lambda: {"alerts_created": 1})
+
+    assert client.get("/api/cron/scan").status_code == 401
+    response = client.get(
+        "/api/cron/scan",
+        headers={"Authorization": "Bearer unit-test-cron-secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"alerts_created": 1}
 
 
 def test_holding_input_rejects_non_finite_amounts_and_invalid_tickers():
@@ -48,7 +86,7 @@ def test_scan_endpoint_runs_the_pipeline_without_external_services(monkeypatch, 
         {"ticker": "SMOKE", "quantity": 1.0, "cost_basis": 90.0, "notes": None},
     )
     monkeypatch.setattr(scheduler, "scan_news", lambda tickers: [])
-    monkeypatch.setattr(scheduler, "analyze_stored_news", lambda tickers: [])
+    monkeypatch.setattr(scheduler, "analyze_stored_news", lambda tickers, **_: [])
     monkeypatch.setattr(
         scheduler,
         "history",
@@ -112,7 +150,7 @@ def test_muted_ticker_still_receives_recommendation_updates(monkeypatch, tmp_pat
         },
     )
     monkeypatch.setattr(scheduler, "scan_news", lambda tickers: [])
-    monkeypatch.setattr(scheduler, "analyze_stored_news", lambda tickers: [])
+    monkeypatch.setattr(scheduler, "analyze_stored_news", lambda tickers, **_: [])
     monkeypatch.setattr(
         scheduler,
         "history",
@@ -166,7 +204,7 @@ def test_scan_does_not_generate_signals_from_demo_market_data(monkeypatch, tmp_p
         {"ticker": "SMOKE", "quantity": 1.0, "cost_basis": 90.0, "notes": None},
     )
     monkeypatch.setattr(scheduler, "scan_news", lambda tickers: [])
-    monkeypatch.setattr(scheduler, "analyze_stored_news", lambda tickers: [])
+    monkeypatch.setattr(scheduler, "analyze_stored_news", lambda tickers, **_: [])
     monkeypatch.setattr(
         scheduler,
         "quote",

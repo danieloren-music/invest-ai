@@ -7,6 +7,7 @@ from typing import Any
 
 import yfinance as yf
 
+from app.config import get_settings
 from app.models import Candle, Quote
 
 logger = logging.getLogger(__name__)
@@ -49,11 +50,24 @@ def quote(ticker: str) -> Quote:
 
     def fetch() -> Quote:
         try:
-            info = yf.Ticker(symbol).fast_info
-            price = _clean(info.get("last_price"))
-            previous = _clean(info.get("previous_close"))
+            ticker = yf.Ticker(symbol)
+            if get_settings().is_vercel_serverless:
+                frame = ticker.history(
+                    period="5d",
+                    interval="1d",
+                    auto_adjust=True,
+                    timeout=8,
+                )
+                closes = frame["Close"].dropna().tolist()
+                price = _clean(closes[-1]) if closes else None
+                previous = _clean(closes[-2]) if len(closes) > 1 else None
+                details: dict[str, Any] = {}
+            else:
+                info = ticker.fast_info
+                price = _clean(info.get("last_price"))
+                previous = _clean(info.get("previous_close"))
+                details = ticker.info if price and previous else {}
             if price and previous:
-                details = yf.Ticker(symbol).info
                 earnings = details.get("earningsTimestamp")
                 return Quote(
                     ticker=symbol,
@@ -125,7 +139,12 @@ def history(ticker: str, timeframe: str = "1M") -> list[Candle]:
     period, interval = _PERIODS[selected]
 
     def fetch() -> list[Candle]:
-        frame = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=True)
+        frame = yf.Ticker(symbol).history(
+            period=period,
+            interval=interval,
+            auto_adjust=True,
+            timeout=8,
+        )
         if frame.empty:
             return _demo_history(symbol, selected)
         closes = [float(value) for value in frame["Close"].tolist()]
