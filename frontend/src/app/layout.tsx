@@ -4,8 +4,9 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Portfolio Pulse AI",
-  description: "Personal portfolio intelligence and market signal dashboard"
+  title: "Portfolio Pulse",
+  description: "Portfolio tracking and market signals",
+  icons: { icon: "/icon.svg" }
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

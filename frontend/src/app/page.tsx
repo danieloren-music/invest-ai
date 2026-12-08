@@ -37,7 +37,6 @@ export default function Dashboard() {
   const [pushConfig, setPushConfig] = useState<PushConfig | null>(null);
   const [selected, setSelected] = useState("");
   const [tab, setTab] = useState<Tab>("overview");
-  const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [error, setError] = useState("");
@@ -50,70 +49,66 @@ export default function Dashboard() {
 
   const refresh = useCallback(async () => {
     setConnection("syncing");
-    try {
-      const [
-        portfolioData,
-        newsData,
-        recommendationData,
-        accuracyData,
-        alertData,
-        watchlistData,
-        settingsData,
-        pushData
-      ] = await Promise.all([
-        api.portfolio(),
-        api.news(),
-        api.recommendations(),
-        api.accuracy(),
-        api.alerts(),
-        api.watchlist(),
-        api.alertSettings(),
-        api.pushConfig()
-      ]);
-      const previous = seenAlertIds.current;
-      if (previous) {
-        const fresh = alertData.filter((alert) => !previous.has(alert.id));
-        if (fresh.length > 0) {
-          setToast(fresh[0].title);
-          if ("Notification" in window && Notification.permission === "granted") {
-            try {
-              for (const alert of fresh.slice(0, 3)) {
-                new Notification(alert.title, {
-                  body: alert.message,
-                  tag: alert.id
-                });
+    let portfolioData: Portfolio | undefined;
+    let watchlistData: WatchlistItem[] | undefined;
+    const updateSelection = () => {
+      const available = [
+        ...(portfolioData?.holdings.map((item) => item.ticker) ?? []),
+        ...(watchlistData?.map((item) => item.ticker) ?? [])
+      ];
+      setSelected((current) =>
+        available.includes(current) ? current : available[0] ?? ""
+      );
+    };
+    const tasks = [
+      api.portfolio().then((data) => {
+        portfolioData = data;
+        setPortfolio(data);
+        updateSelection();
+      }),
+      api.news().then(setNews),
+      api.recommendations().then(setRecommendations),
+      api.accuracy().then(setAccuracy),
+      api.alerts().then((alertData) => {
+        const previous = seenAlertIds.current;
+        if (previous) {
+          const fresh = alertData.filter((alert) => !previous.has(alert.id));
+          if (fresh.length > 0) {
+            setToast(fresh[0].title);
+            if ("Notification" in window && Notification.permission === "granted") {
+              try {
+                for (const alert of fresh.slice(0, 3)) {
+                  new Notification(alert.title, {
+                    body: alert.message,
+                    tag: alert.id
+                  });
+                }
+              } catch {
+                setToast(fresh[0].title);
               }
-            } catch {
-              setToast(fresh[0].title);
             }
           }
         }
-      }
-      seenAlertIds.current = new Set(alertData.map((alert) => alert.id));
-      setPortfolio(portfolioData);
-      setNews(newsData);
-      setRecommendations(recommendationData);
-      setAccuracy(accuracyData);
-      setAlerts(alertData);
-      setWatchlist(watchlistData);
-      setAlertSettings(settingsData);
-      setPushConfig(pushData);
-      setSelected((current) => {
-        const available = [
-          ...portfolioData.holdings.map((item) => item.ticker),
-          ...watchlistData.map((item) => item.ticker)
-        ];
-        return available.includes(current) ? current : available[0] ?? "";
-      });
-      setLastUpdated(new Date());
-      setError("");
-      setConnection("connected");
-    } catch (reason) {
+        seenAlertIds.current = new Set(alertData.map((alert) => alert.id));
+        setAlerts(alertData);
+      }),
+      api.watchlist().then((data) => {
+        watchlistData = data;
+        setWatchlist(data);
+        updateSelection();
+      }),
+      api.alertSettings().then(setAlertSettings),
+      api.pushConfig().then(setPushConfig)
+    ];
+    const results = await Promise.allSettled(tasks);
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed?.status === "rejected") {
       setConnection("offline");
-      throw reason;
-    } finally {
-      setLoading(false);
+      throw failed.reason;
     }
+    setLastUpdated(new Date());
+    setError("");
+    setConnection("connected");
   }, []);
 
   useEffect(() => {
@@ -236,7 +231,6 @@ export default function Dashboard() {
     await refresh();
   }
 
-  if (loading) return <LoadingState />;
   return (
     <main className="min-h-screen">
       {scanning && <div className="fixed left-0 right-0 top-0 z-[60] h-0.5 overflow-hidden bg-rose-100"><div className="sync-flow h-full w-1/3 bg-rose-500" /></div>}
@@ -244,7 +238,7 @@ export default function Dashboard() {
         <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-3 sm:px-7">
           <div className="flex items-center gap-3">
             <div className="grid h-9 w-9 place-items-center rounded-xl bg-rose-600 text-lg font-bold text-white">P</div>
-            <div><h1 className="text-sm font-bold tracking-tight text-ink">Portfolio Pulse <span className="text-rose-600">AI</span></h1><p className="text-[10px] text-slate-500">Personal market intelligence</p></div>
+            <div><h1 className="text-sm font-bold tracking-tight text-ink">Portfolio Pulse</h1></div>
           </div>
           <div className="flex items-center gap-2">
             <div className="hidden items-center gap-2 text-xs text-slate-500 md:flex">
@@ -265,16 +259,15 @@ export default function Dashboard() {
         {toast && <div role="status" className="animate-fade-in fixed bottom-5 right-5 z-50 max-w-sm rounded-xl border border-rose-200 bg-white px-4 py-3 text-sm font-medium text-ink shadow-lg">{toast}<button className="ml-4 text-slate-400" aria-label="Dismiss notification" onClick={() => setToast("")}>×</button></div>}
 
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-          <div><p className="text-xs font-semibold uppercase tracking-[.16em] text-rose-600">Your market overview</p><h2 className="mt-1 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Your portfolio at a glance.</h2><p className="mt-1 text-sm text-slate-500">Positions, catalysts and signals — refreshed automatically.</p></div>
-          <div className="text-right text-xs text-slate-400"><p>{lastScan ? `Last scan ${lastScan.toLocaleTimeString()}` : "Background scan enabled"}</p><p>{lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString()}` : ""}</p></div>
+          <div><h2 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Overview</h2></div>
+          <div className="text-right text-xs text-slate-400"><p>{lastScan ? `Scanned ${lastScan.toLocaleTimeString()}` : ""}</p><p>{lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString()}` : ""}</p></div>
         </div>
 
-        <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
-          <Summary label="Portfolio value" value={money(portfolio?.total_value)} note={demoPositionCount ? `${demoPositionCount} position(s) use demo prices` : `${portfolio?.holdings.length ?? 0} active positions`} />
-          <Summary label="Unrealized P&L" value={money(portfolio?.unrealized_pl)} tone={portfolio?.unrealized_pl} note="Since purchase" />
-          <Summary label="Today's P&L" value={money(portfolio?.todays_pl)} tone={portfolio?.todays_pl} note="Based on latest close" />
-          <Summary label="High-impact alerts" value={String(highImpactCount)} note={`${unreadCount} unread alerts`} accent />
-          <Summary label="Market feed" value={connection === "connected" ? "Connected" : connection === "offline" ? "Offline" : "Updating"} note="Yahoo Finance · may be delayed" />
+        <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Summary label="Portfolio value" value={portfolio ? money(portfolio.total_value) : "—"} note={!portfolio ? "Loading" : demoPositionCount ? "Includes demo prices" : `${portfolio.holdings.length} positions`} />
+          <Summary label="Unrealized P&L" value={portfolio ? money(portfolio.unrealized_pl) : "—"} tone={portfolio?.unrealized_pl} />
+          <Summary label="Today's P&L" value={portfolio ? money(portfolio.todays_pl) : "—"} tone={portfolio?.todays_pl} />
+          <Summary label="Unread alerts" value={String(unreadCount)} note={`${highImpactCount} high impact`} accent />
         </div>
 
         <div className="mb-4 flex gap-2 border-b border-slate-200">
@@ -282,12 +275,12 @@ export default function Dashboard() {
         </div>
         {tab === "overview" ? (
           <div className="animate-fade-in">
-            <div className="mb-5"><PortfolioPanel holdings={portfolio?.holdings ?? []} selected={selected} onSelect={setSelected} onSave={saveHolding} onDelete={removeHolding} /></div>
+            <div className="mb-5"><PortfolioPanel holdings={portfolio?.holdings ?? []} selected={selected} loading={!portfolio && connection === "syncing"} onSelect={setSelected} onSave={saveHolding} onDelete={removeHolding} /></div>
             <div className="mb-5"><WatchlistPanel items={watchlist} onAdd={addWatchlist} onRemove={removeWatchlist} onSelect={setSelected} /></div>
             <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(320px,.9fr)]">
               <div className="space-y-5"><StockChart key={selected} ticker={selected || "NVDA"} /><NewsFeed articles={news} /></div>
               <div className="space-y-5">
-                <div className="card p-5"><p className="text-xs font-medium uppercase tracking-wide text-slate-500">Selected asset</p><h2 className="mt-1 text-2xl font-semibold text-ink">{selectedHolding?.ticker ?? selected ?? "—"} <span className="text-base font-normal text-slate-500">{selectedHolding?.company_name ?? ""}</span></h2><div className="mt-4 grid grid-cols-2 gap-4"><MiniStat label="Last price" value={selectedHolding ? `$${selectedHolding.current_price.toFixed(2)}` : "Chart view"} /><MiniStat label="Daily move" value={selectedHolding ? `${selectedHolding.daily_change_pct >= 0 ? "+" : ""}${selectedHolding.daily_change_pct.toFixed(2)}%` : "—"} tone={selectedHolding?.daily_change_pct} /><MiniStat label="Unrealized P&L" value={selectedHolding ? money(selectedHolding.unrealized_pl) : "—"} tone={selectedHolding?.unrealized_pl} /><MiniStat label="Portfolio weight" value={selectedHolding ? `${selectedHolding.allocation_pct.toFixed(1)}%` : "Watchlist"} /></div></div>
+                <div className="card p-5"><h2 className="text-2xl font-semibold text-ink">{selectedHolding?.ticker ?? selected ?? "—"} <span className="text-base font-normal text-slate-500">{selectedHolding?.company_name ?? ""}</span></h2><div className="mt-4 grid grid-cols-2 gap-4"><MiniStat label="Price" value={selectedHolding ? `$${selectedHolding.current_price.toFixed(2)}` : "—"} /><MiniStat label="Today" value={selectedHolding ? `${selectedHolding.daily_change_pct >= 0 ? "+" : ""}${selectedHolding.daily_change_pct.toFixed(2)}%` : "—"} tone={selectedHolding?.daily_change_pct} /></div></div>
                 <RecommendationCard item={selectedRecommendation} />
                 <div className="card p-5"><h3 className="font-semibold text-ink">Benchmarks</h3><p className="mt-1 text-xs text-slate-500">S&P 500 · Nasdaq · Semiconductors</p><div className="mt-4 flex flex-wrap gap-2">{["^GSPC", "^IXIC", "SOXX"].map((ticker) => <button key={ticker} onClick={() => setSelected(ticker)} className="rounded-full border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:border-rose-200 hover:text-rose-600">{ticker}</button>)}</div></div>
               </div>
@@ -314,16 +307,12 @@ export default function Dashboard() {
   );
 }
 
-function Summary({ label, value, note, tone, accent }: { label: string; value: string; note: string; tone?: number; accent?: boolean }) {
-  return <div className="card animate-fade-in px-4 py-4"><p className="text-[11px] font-medium text-slate-500">{label}</p><p className={`mt-2 tabular-nums text-xl font-semibold tracking-tight ${accent ? "text-rose-600" : tone === undefined ? "text-ink" : tone >= 0 ? "text-emerald-600" : "text-rose-600"}`}>{value}</p><p className="mt-1 text-[10px] text-slate-400">{note}</p></div>;
+function Summary({ label, value, note, tone, accent }: { label: string; value: string; note?: string; tone?: number; accent?: boolean }) {
+  return <div className="card animate-fade-in px-4 py-4"><p className="text-[11px] font-medium text-slate-500">{label}</p><p className={`mt-2 tabular-nums text-xl font-semibold tracking-tight ${accent ? "text-rose-600" : tone === undefined ? "text-ink" : tone >= 0 ? "text-emerald-600" : "text-rose-600"}`}>{value}</p>{note && <p className="mt-1 text-[10px] text-slate-400">{note}</p>}</div>;
 }
 
 function MiniStat({ label, value, tone }: { label: string; value: string; tone?: number }) {
   return <div><p className="text-[11px] text-slate-500">{label}</p><p className={`mt-1 tabular-nums text-sm font-semibold ${tone === undefined ? "text-ink" : tone >= 0 ? "text-emerald-600" : "text-rose-600"}`}>{value}</p></div>;
-}
-
-function LoadingState() {
-  return <main className="min-h-screen p-5 sm:p-8"><div className="mx-auto max-w-[1440px] animate-pulse"><div className="mb-8 h-10 w-56 rounded-lg bg-slate-200" /><div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">{Array.from({ length: 5 }, (_, index) => <div key={index} className="h-24 rounded-2xl bg-slate-200" />)}</div><div className="mb-5 h-52 rounded-2xl bg-slate-200" /><div className="grid gap-5 lg:grid-cols-2"><div className="h-96 rounded-2xl bg-slate-200" /><div className="h-96 rounded-2xl bg-slate-200" /></div></div></main>;
 }
 
 function money(value = 0): string {

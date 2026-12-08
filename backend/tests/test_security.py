@@ -26,6 +26,20 @@ def test_health_allows_local_frontend_origin():
     assert response.status_code == 200
 
 
+def test_security_headers_are_present_on_allowed_and_rejected_responses():
+    local_client = TestClient(main.app, client=("127.0.0.1", 1234))
+    remote_client = TestClient(main.app, client=("203.0.113.10", 1234))
+    responses = [local_client.get("/health"), remote_client.get("/health")]
+
+    for response in responses:
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert response.headers["X-Frame-Options"] == "DENY"
+        assert response.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+        assert response.headers["Permissions-Policy"] == (
+            "camera=(), microphone=(), geolocation=()"
+        )
+
+
 def test_vercel_requires_deployment_protection_and_skips_scheduler(monkeypatch):
     monkeypatch.setenv("VERCEL", "1")
     monkeypatch.setenv("VERCEL_ENV", "production")

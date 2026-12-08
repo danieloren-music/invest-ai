@@ -10,12 +10,12 @@ const tone: Record<string, string> = {
 
 export default function RecommendationCard({ item }: { item?: Recommendation }) {
   if (!item) {
-    return <section className="card p-5"><h2 className="font-semibold text-ink">AI signal</h2><p className="mt-4 text-sm text-slate-500">Run a scan to generate the first signal.</p></section>;
+    return <section className="card p-5"><h2 className="font-semibold text-ink">Market signal</h2><p className="mt-4 text-sm text-slate-500">Sync to generate a signal.</p></section>;
   }
   return (
     <section className="card p-5">
       <div className="flex items-start justify-between gap-3">
-        <div><p className="text-xs font-medium uppercase tracking-wide text-slate-500">AI signal · {item.ticker}</p><h2 className="mt-2 text-xl font-semibold text-ink">{item.bias.toLowerCase()} outlook</h2></div>
+        <div><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{item.ticker} signal</p><h2 className="mt-2 text-xl font-semibold text-ink">{item.bias.toLowerCase()} outlook</h2></div>
         <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${tone[item.action]}`}>{item.action.replace("_", " ")}</span>
       </div>
       <div className="mt-5">

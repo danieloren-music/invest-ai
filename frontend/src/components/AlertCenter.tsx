@@ -58,7 +58,7 @@ export default function AlertCenter({
     <div className="fixed inset-0 z-40 bg-slate-950/30" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <aside className="ml-auto flex h-full w-full max-w-xl flex-col bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-          <div><p className="text-xs font-semibold uppercase tracking-wide text-rose-600">Alert center</p><h2 className="mt-1 text-lg font-semibold text-ink">Signals & watch-outs</h2></div>
+          <h2 className="text-lg font-semibold text-ink">Alerts</h2>
           <div className="flex items-center gap-2"><button className="button-secondary" onClick={() => setSettingsOpen((value) => !value)}>Settings</button><button aria-label="Close alert center" className="px-2 text-xl text-slate-400" onClick={onClose}>×</button></div>
         </div>
         {settingsOpen && settings && <AlertSettingsPanel settings={settings} pushAvailable={pushAvailable} pushBusy={pushBusy} onSave={onSaveSettings} onEnablePush={onEnablePush} />}

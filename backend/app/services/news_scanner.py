@@ -9,7 +9,7 @@ import httpx
 
 from app.db import store
 from app.models import NewsArticle
-from app.services.market_data import quote
+from app.services.market_data import YAHOO_SEARCH_URL, quote
 
 logger = logging.getLogger(__name__)
 RSS_FEEDS = {
@@ -17,7 +17,6 @@ RSS_FEEDS = {
     "TechCrunch": "https://techcrunch.com/feed/",
     "Yahoo Finance": "https://finance.yahoo.com/news/rssindex",
 }
-YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
 ALLOWED_FEED_HOSTS = {urlparse(url).hostname for url in RSS_FEEDS.values()}
 
 

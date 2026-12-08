@@ -41,6 +41,13 @@ export interface Quote {
   updated_at: string;
 }
 
+export interface TickerSearchResult {
+  ticker: string;
+  name: string;
+  exchange: string | null;
+  quote_type: string | null;
+}
+
 export interface Candle {
   time: number;
   is_demo: boolean;
