@@ -10,6 +10,7 @@ import type {
   PushConfig,
   Quote,
   Recommendation,
+  TickerSearchResult,
   Timeframe,
   WatchlistItem
 } from "@/lib/types";
@@ -46,6 +47,10 @@ export const api = {
     request<Candle[]>(`/api/history/${encodeURIComponent(ticker)}?timeframe=${timeframe}`),
   news: (ticker?: string) =>
     request<NewsArticle[]>(`/api/news${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ""}`),
+  searchTickers: (query: string) => {
+    const params = new URLSearchParams({ q: query });
+    return request<TickerSearchResult[]>(`/api/tickers/search?${params}`);
+  },
   recommendations: () => request<Recommendation[]>("/api/recommendations"),
   accuracy: () => request<Accuracy>("/api/accuracy"),
   scan: () => request<{

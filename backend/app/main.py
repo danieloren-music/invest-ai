@@ -2,11 +2,13 @@ import logging
 import ipaddress
 import hmac
 from contextlib import asynccontextmanager
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from app.config import get_settings
 from app.db import store
@@ -19,13 +21,13 @@ from app.models import (
     HoldingInput,
     PortfolioResponse,
     PushSubscriptionInput,
+    TickerSearchResult,
     WatchlistInput,
 )
 from app.scheduler import run_scan, start_scheduler, stop_scheduler
 from app.services.alerting import alert_settings, save_alert_settings, subscription_id
-from app.services.ai_analyzer import recommend
 from app.services.backtester import accuracy
-from app.services.market_data import history, quote, technicals
+from app.services.market_data import history, quote, search_tickers
 from app.services.news_scanner import list_news
 
 logging.basicConfig(level=logging.INFO)
@@ -37,6 +39,17 @@ SEEDS = [
     {"ticker": "RR", "quantity": 100, "cost_basis": 2.15, "notes": "Robotics"},
     {"ticker": "MSFT", "quantity": 4, "cost_basis": 410.00, "notes": "Cloud and AI"},
 ]
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+
+
+def _add_security_headers(response: Response) -> Response:
+    response.headers.update(SECURITY_HEADERS)
+    return response
 
 
 @asynccontextmanager
@@ -51,7 +64,7 @@ async def lifespan(_: FastAPI):
         stop_scheduler()
 
 
-app = FastAPI(title="Portfolio Pulse AI", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Portfolio Pulse", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().frontend_origins,
@@ -66,9 +79,13 @@ async def local_only_access(request: Request, call_next):
     settings = get_settings()
     if settings.is_vercel_serverless:
         if not settings.vercel_deployment_protected:
-            return JSONResponse(
-                status_code=503,
-                content={"detail": "Enable Vercel Deployment Protection before exposing this API."},
+            return _add_security_headers(
+                JSONResponse(
+                    status_code=503,
+                    content={
+                        "detail": "Enable Vercel Deployment Protection before exposing this API."
+                    },
+                )
             )
     else:
         client_host = request.client.host if request.client else ""
@@ -77,13 +94,28 @@ async def local_only_access(request: Request, call_next):
             if isinstance(remote, ipaddress.IPv6Address) and remote.ipv4_mapped:
                 remote = remote.ipv4_mapped
         except ValueError:
-            return JSONResponse(status_code=403, content={"detail": "Local access only."})
+            return _add_security_headers(
+                JSONResponse(
+                    status_code=403,
+                    content={"detail": "Local access only."},
+                )
+            )
         if not remote.is_loopback:
-            return JSONResponse(status_code=403, content={"detail": "Local access only."})
+            return _add_security_headers(
+                JSONResponse(
+                    status_code=403,
+                    content={"detail": "Local access only."},
+                )
+            )
     origin = request.headers.get("origin")
     if origin and origin.rstrip("/") not in settings.frontend_origins:
-        return JSONResponse(status_code=403, content={"detail": "Origin is not allowed."})
-    return await call_next(request)
+        return _add_security_headers(
+            JSONResponse(
+                status_code=403,
+                content={"detail": "Origin is not allowed."},
+            )
+        )
+    return _add_security_headers(await call_next(request))
 
 
 @app.get("/health")
@@ -94,21 +126,29 @@ def health() -> dict:
 @app.get("/api/portfolio", response_model=PortfolioResponse)
 def get_portfolio() -> PortfolioResponse:
     rows = store.read("portfolio_holdings")
+    if rows:
+        with ThreadPoolExecutor(max_workers=min(5, len(rows))) as executor:
+            markets = list(executor.map(quote, (row["ticker"] for row in rows)))
+    else:
+        markets = []
     holdings = []
     total_value = 0.0
     total_basis = 0.0
     todays_pl = 0.0
-    for row in rows:
-        market = quote(row["ticker"])
+    recommendations = (
+        {
+            row["ticker"]: row.get("action", "HOLD")
+            for row in store.read("recommendations")
+        }
+        if rows
+        else {}
+    )
+    for row, market in zip(rows, markets):
         value = market.price * float(row["quantity"])
         basis = float(row["cost_basis"]) * float(row["quantity"])
         total_value += value
         total_basis += basis
         todays_pl += (market.price - market.previous_close) * float(row["quantity"])
-        recommendation = next(
-            (item for item in store.read("recommendations") if item["ticker"] == row["ticker"]),
-            {},
-        )
         holdings.append(
             Holding.model_validate(
                 {
@@ -121,7 +161,7 @@ def get_portfolio() -> PortfolioResponse:
                 "unrealized_pl": value - basis,
                 "unrealized_pl_pct": (value / basis - 1) * 100 if basis else 0,
                 "allocation_pct": 0,
-                "signal": recommendation.get("action", "HOLD"),
+                "signal": recommendations.get(row["ticker"], "HOLD"),
                 }
             )
         )
@@ -183,34 +223,29 @@ def get_news(ticker: str | None = None) -> list[dict]:
     return list_news(ticker)
 
 
+@app.get("/api/tickers/search", response_model=list[TickerSearchResult])
+def search_ticker_results(
+    q: str = Query(min_length=2, max_length=50),
+) -> list[TickerSearchResult]:
+    query = q.strip()
+    if len(query) < 2:
+        raise HTTPException(
+            status_code=422,
+            detail="Search query must contain at least 2 non-space characters.",
+        )
+    try:
+        return search_tickers(query)
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Global ticker search failed.", exc_info=True)
+        raise HTTPException(
+            status_code=502,
+            detail="Ticker search is temporarily unavailable.",
+        ) from exc
+
+
 @app.get("/api/recommendations")
 def get_recommendations(ticker: str | None = None) -> list[dict]:
     recommendations = store.read("recommendations")
-    if not recommendations:
-        portfolio = get_portfolio()
-        for holding in portfolio.holdings:
-            market_history = history(holding.ticker, "6M")
-            if holding.is_demo or any(candle.is_demo for candle in market_history):
-                logger.warning(
-                    "Skipping recommendation for %s because market data is simulated",
-                    holding.ticker,
-                )
-                continue
-            related = list_news(holding.ticker)
-            market = quote(holding.ticker)
-            recommendation = recommend(
-                holding.ticker,
-                holding.current_price,
-                technicals(holding.ticker),
-                related,
-                {
-                    "market_cap": market.market_cap,
-                    "pe_ratio": market.pe_ratio,
-                    "earnings_date": market.earnings_date,
-                    "analyst_target": market.analyst_target,
-                },
-            )
-            recommendations.append(recommendation.model_dump(mode="json"))
     if ticker:
         recommendations = [
             row for row in recommendations if row["ticker"] == ticker.upper()

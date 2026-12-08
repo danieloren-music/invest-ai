@@ -58,7 +58,7 @@ export default function WatchlistPanel({
 
   return (
     <section className="card">
-      <div className="border-b border-slate-100 px-5 py-4"><h2 className="font-semibold text-ink">Stocks to watch</h2><p className="mt-1 text-xs text-slate-500">Monitor candidates before adding a position.</p></div>
+      <div className="border-b border-slate-100 px-5 py-4"><h2 className="font-semibold text-ink">Watchlist</h2></div>
       <div className="divide-y divide-slate-100">
         {items.map((item) => {
           const quote = prices[item.ticker];

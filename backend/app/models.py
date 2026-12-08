@@ -57,6 +57,13 @@ class Quote(BaseModel):
     updated_at: datetime
 
 
+class TickerSearchResult(BaseModel):
+    ticker: str
+    name: str = Field(max_length=200)
+    exchange: str | None = Field(default=None, max_length=64)
+    quote_type: str | None = Field(default=None, max_length=32)
+
+
 class Candle(BaseModel):
     time: int
     is_demo: bool = False

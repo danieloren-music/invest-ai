@@ -1,18 +1,24 @@
 import logging
 import math
+import re
 import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
+import httpx
 import yfinance as yf
 
 from app.config import get_settings
-from app.models import Candle, Quote
+from app.models import Candle, Quote, TickerSearchResult
 
 logger = logging.getLogger(__name__)
+YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
 _cache: dict[str, tuple[float, Any]] = {}
 _cache_lock = threading.Lock()
+_CACHE_MAX_ENTRIES = 512
+_TICKER_PATTERN = re.compile(r"[A-Z0-9.^=-]{1,12}")
 _DEMO = {
     "NVDA": ("NVIDIA Corporation", 138.85, 137.72),
     "NBIS": ("Nebius Group N.V.", 39.64, 38.91),
@@ -33,6 +39,8 @@ def _cached(key: str, ttl: int, fetch: Any) -> Any:
             return cached[1]
     value = fetch()
     with _cache_lock:
+        if key not in _cache and len(_cache) >= _CACHE_MAX_ENTRIES:
+            _cache.pop(next(iter(_cache)))
         _cache[key] = (now, value)
     return value
 
@@ -100,6 +108,59 @@ def quote(ticker: str) -> Quote:
         )
 
     return _cached(f"quote:{symbol}", 45, fetch)
+
+
+def search_tickers(query: str) -> list[TickerSearchResult]:
+    normalized_query = query.strip()
+    if not 2 <= len(normalized_query) <= 50:
+        raise ValueError("Ticker search query must contain 2 to 50 characters.")
+
+    def fetch() -> list[TickerSearchResult]:
+        response = httpx.get(
+            YAHOO_SEARCH_URL,
+            params={
+                "q": normalized_query,
+                "quotesCount": 10,
+                "newsCount": 0,
+            },
+            headers={"User-Agent": "PortfolioPulse/1.0"},
+            timeout=5,
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        if urlparse(str(response.url)).hostname != "query1.finance.yahoo.com":
+            raise ValueError("Ticker search returned an unapproved host.")
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("quotes"), list):
+            raise ValueError("Ticker search returned an invalid response.")
+
+        results = []
+        for item in payload["quotes"]:
+            if not isinstance(item, dict):
+                continue
+            symbol = item.get("symbol")
+            name = item.get("shortname") or item.get("longname")
+            if (
+                not isinstance(symbol, str)
+                or not _TICKER_PATTERN.fullmatch(symbol.upper())
+                or not isinstance(name, str)
+                or not name.strip()
+            ):
+                continue
+            exchange = item.get("exchange")
+            quote_type = item.get("quoteType")
+            results.append(
+                TickerSearchResult(
+                    ticker=symbol.upper(),
+                    name=name.strip()[:200],
+                    exchange=exchange[:64] if isinstance(exchange, str) else None,
+                    quote_type=quote_type[:32] if isinstance(quote_type, str) else None,
+                )
+            )
+        return results
+
+    cache_key = normalized_query.casefold()
+    return _cached(f"ticker-search:{cache_key}", 60, fetch)
 
 
 def _indicator(values: list[float], period: int) -> float | None:

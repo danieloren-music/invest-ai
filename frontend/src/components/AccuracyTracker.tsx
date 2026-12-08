@@ -4,7 +4,7 @@ export default function AccuracyTracker({ accuracy }: { accuracy: Accuracy | nul
   const snapshots = accuracy?.snapshots ?? [];
   return (
     <section className="card">
-      <div className="border-b border-slate-100 px-5 py-4"><h2 className="font-semibold text-ink">Forecast audit</h2><p className="mt-1 text-xs text-slate-500">Directional outcomes checked against subsequent price action</p></div>
+      <div className="border-b border-slate-100 px-5 py-4"><h2 className="font-semibold text-ink">Forecast accuracy</h2></div>
       <div className="grid grid-cols-2 gap-3 p-5">
         <Rate label="1-day directional hit rate" value={accuracy?.hit_rate_1d} count={accuracy?.evaluated_1d ?? 0} />
         <Rate label="5-day directional hit rate" value={accuracy?.hit_rate_5d} count={accuracy?.evaluated_5d ?? 0} />
